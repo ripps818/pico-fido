@@ -49,7 +49,7 @@ jobs:
     - name: Build legacy emulator in container
       run: ./tests/build-legacy-in-docker.sh
     - name: Validate Vault test secrets
-      if: github.event_name != 'pull_request'
+      if: github.event_name != 'pull_request' && github.repository == 'polhenarejos/pico-fido'
       env:
         PICO_FIDO_VAULT_ENROLLMENT_JSON: ${{ secrets.PICO_FIDO_VAULT_ENROLLMENT_JSON }}
         PICO_FIDO_VAULT_PASSPHRASE: ${{ secrets.PICO_FIDO_VAULT_PASSPHRASE }}

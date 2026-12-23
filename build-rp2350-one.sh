@@ -13,6 +13,8 @@
 #   FORCE_BUTTON_WAIT    1 (default) requires a BOOT press for user presence, 0 = upstream default
 #   ENABLE_EDDSA         1 (default) adds Ed25519/Ed448 (needed for ed25519-sk SSH keys); 0 = upstream default
 #                        (uses the polhenarejos/mbedtls v3.6.7-eddsa fork; commit pinned below)
+#   TOUCH_GPIO           GPIO of an external active-high touch sensor (e.g. TTP223), used in addition
+#                        to BOOT; unset (default) = BOOT only. See RP2350-ONE.md.
 #   OUT_DIR              output directory (default /data/out/pico-fido-rp2350-one)
 #   PICOTOOL_FETCH_FROM_GIT_PATH
 #                        where the SDK caches the picotool it builds (default .deps/picotool)
@@ -31,6 +33,7 @@ PICO_PLATFORM=rp2350-arm-s
 PICO_SDK_TAG=2.3.1
 FORCE_BUTTON_WAIT="${FORCE_BUTTON_WAIT:-1}"
 ENABLE_EDDSA="${ENABLE_EDDSA:-1}"
+TOUCH_GPIO="${TOUCH_GPIO:-}"
 # mbedtls commits that pico-keys-sdk/cmake/deps.cmake fetches by tag; tags can move, so verify the commit.
 MBEDTLS_STD_COMMIT=068ff080b369adfac81509f9b57b2afabaf82dc5      # Mbed-TLS/mbedtls v3.6.7
 MBEDTLS_EDDSA_COMMIT=fc39404125e93ee00e6758605e6c6f2c8db440f1    # polhenarejos/mbedtls v3.6.7-eddsa
@@ -39,6 +42,10 @@ BUILD_DIR="$REPO_DIR/build-rp2350-one"
 BUILD_TYPE=Release
 
 die() { echo "ERROR: $*" >&2; exit 1; }
+if [ -n "$TOUCH_GPIO" ]; then
+    [[ "$TOUCH_GPIO" =~ ^(0|[1-9][0-9]?)$ ]] && [ "$TOUCH_GPIO" -le 29 ] || die "TOUCH_GPIO must be 0-29"
+    [ "$TOUCH_GPIO" != 16 ] || die "GPIO16 drives the on-board LED; pick another TOUCH_GPIO"
+fi
 for t in cmake ninja git arm-none-eabi-gcc sha256sum; do
     command -v "$t" >/dev/null || die "$t not found in PATH"
 done
@@ -129,6 +136,7 @@ CMAKE_ARGS=(
 )
 [ "$FORCE_BUTTON_WAIT" = 1 ] && CMAKE_ARGS+=(-DFORCE_BUTTON_WAIT=1)
 [ "$ENABLE_EDDSA" = 1 ] && CMAKE_ARGS+=(-DENABLE_EDDSA=1)
+[ -n "$TOUCH_GPIO" ] && CMAKE_ARGS+=("-DTOUCH_GPIO=$TOUCH_GPIO")
 CMAKE_ARGS+=("${CMAKE_SIGN[@]}")
 
 rm -rf "$BUILD_DIR"
@@ -165,6 +173,7 @@ PICOTOOL="$(find "$PICOTOOL_FETCH_FROM_GIT_PATH" -type f -name picotool -perm -u
     echo "mbedtls:           $MBEDTLS_GOT ($([ "$ENABLE_EDDSA" = 1 ] && echo polhenarejos v3.6.7-eddsa || echo Mbed-TLS v3.6.7))"
     echo "tinycbor:          $TINYCBOR_GOT"
     echo "EdDSA:             $([ "$ENABLE_EDDSA" = 1 ] && echo enabled || echo disabled)"
+    echo "touch GPIO:        ${TOUCH_GPIO:-none (BOOT only)}"
     echo "compiler:          $(arm-none-eabi-gcc --version | head -1)"
     echo "cmake:             $(cmake --version | head -1)"
     echo "ninja:             $(ninja --version)"

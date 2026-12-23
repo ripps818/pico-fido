@@ -27,6 +27,7 @@ into `.deps/picotool` for sealing and `picotool info`. Output goes to
 | pico-sdk | tag `2.3.1` | The version upstream CI uses; the script refuses anything else unless `ALLOW_SDK_MISMATCH=1` |
 | `FORCE_BUTTON_WAIT` | `1` | User presence requires a BOOT press; `FORCE_BUTTON_WAIT=0` for upstream behaviour |
 | `ENABLE_EDDSA` | `1` | Advertises Ed25519 (COSE -8) so `ssh-keygen -t ed25519-sk` works. Upstream default is off; `ENABLE_EDDSA=0` restores it. Switches mbedtls to `polhenarejos/mbedtls` tag `v3.6.7-eddsa` (commit pinned in the script) |
+| `TOUCH_GPIO` | unset | Optional external touch sensor pin, e.g. `TOUCH_GPIO=29`; see "External touch sensor" |
 | submodule | must match the recorded gitlink | |
 
 Credential storage is not set by a board define or cmake option. It comes from
@@ -43,6 +44,7 @@ script fails if a patch no longer applies, and `build-info.txt` records each pat
 | Patch | Why |
 |---|---|
 | `pico-keys-sdk-no-webusb-landing-page.patch` | Sets the WebUSB `iLandingPage` index to 0, so Chromium-based browsers stop offering `picokeys.com` every time the stick is plugged in. WebUSB itself is unchanged, so other WebUSB tools still work. |
+| `pico-keys-sdk-touch-gpio.patch` | Adds the `TOUCH_GPIO` option. Without it set, the compiled button code is unchanged. |
 
 ## Ed25519 (`ENABLE_EDDSA`)
 
@@ -71,6 +73,22 @@ script fails if a patch no longer applies, and `build-info.txt` records each pat
   `PICO_DEFAULT_WS2812_PIN`. This one defines 16, so the LED works with no extra code. Colours:
   red = not mounted, green = mounted, blue = suspended, fast green = processing, yellow = waiting
   for the button.
+
+## External touch sensor (`TOUCH_GPIO`)
+
+`TOUCH_GPIO=29 ./build-rp2350-one.sh` also accepts an active-high sensor, such as a TTP223 module, as
+the button. BOOT keeps working. Not yet tested on hardware.
+
+- **Signed build on GitHub:** run the "RP2350-One build and release" workflow by hand with `touch_gpio` set
+  to the pin. The signed UF2 is attached to that run as an artifact and is never added to a release.
+- **Wiring:** VCC to **3V3** (not 5V: the output follows VCC), GND to GND, IO to the chosen GPIO.
+  GPIO16 is taken by the LED.
+- **Mode:** the module must be momentary and active-high (the TTP223 default), not toggle.
+- **Use:** tap and release; presence is granted on release. Don't touch the pad for about a second
+  after plugging in, while the sensor calibrates.
+- **OTP:** with OTP slots configured, a stray tap types a code, just as a BOOT press does.
+- Don't flash a `TOUCH_GPIO` build on a stick without the sensor: the unconnected pin could read as a
+  touch.
 
 ## Norvix7z/PicoFido-RP2350-One (reference only, not used)
 

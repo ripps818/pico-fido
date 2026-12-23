@@ -1,0 +1,47 @@
+diff --git a/picokeys_sdk_import.cmake b/picokeys_sdk_import.cmake
+index 365212e..f93ad4e 100644
+--- a/picokeys_sdk_import.cmake
++++ b/picokeys_sdk_import.cmake
+@@ -113,6 +113,10 @@ endif()
+ include(${CMAKE_CURRENT_LIST_DIR}/cmake/openssl.cmake)
+ include(${CMAKE_CURRENT_LIST_DIR}/cmake/build_helpers.cmake)
+ 
++if(DEFINED TOUCH_GPIO)
++    add_compile_definitions(TOUCH_GPIO=${TOUCH_GPIO})
++endif()
++
+ option(ENABLE_DELAYED_BOOT "Enable/disable delayed boot" OFF)
+ configure_bool_option(
+     ENABLE_DELAYED_BOOT
+diff --git a/src/button.c b/src/button.c
+index 96cf21a..cf7213e 100644
+--- a/src/button.c
++++ b/src/button.c
+@@ -92,8 +92,26 @@ static bool __no_inline_not_in_flash_func(picok_get_bootsel_button)(void) {
+ 
+     return button_state;
+ }
++#ifdef TOUCH_GPIO
++// External active-high touch sensor (e.g. TTP223 module), in addition to BOOTSEL.
++static bool picok_touch_gpio_read(void) {
++    static bool initialized = false;
++    if (!initialized) {
++        gpio_init(TOUCH_GPIO); // input
++        gpio_pull_down(TOUCH_GPIO);
++        initialized = true;
++        return false; // let the pin settle until the next poll
++    }
++    return gpio_get(TOUCH_GPIO);
++}
++#endif
+ static bool picok_board_button_read(void) {
+-  return picok_get_bootsel_button();
++#ifdef TOUCH_GPIO
++    if (picok_touch_gpio_read()) {
++        return true;
++    }
++#endif
++    return picok_get_bootsel_button();
+ }
+ #else
+ static bool picok_board_button_read(void) {

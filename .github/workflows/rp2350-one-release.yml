@@ -18,6 +18,10 @@ on:
         description: "Re-upload assets to an existing release for the base tag"
         type: boolean
         default: false
+      touch_gpio:
+        description: "GPIO of an external touch sensor, e.g. 29 (empty = BOOT only). Artifact only, never released"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -65,6 +69,7 @@ jobs:
         env:
           OUT_DIR: ${{ github.workspace }}/out
           SIGNING_KEY: ${{ steps.key.outputs.path }}
+          TOUCH_GPIO: ${{ inputs.touch_gpio }}
         run: ./build-rp2350-one.sh
 
       - name: Remove signing key
@@ -73,11 +78,14 @@ jobs:
 
       - name: Package
         id: pkg
+        env:
+          TOUCH_GPIO: ${{ inputs.touch_gpio }}
         run: |
           cd out
           BASE_TAG="$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)"
           SIGNED="$(sed -n 's/^signed: *//p' build-info.txt)"
           SUFFIX=$([ "$SIGNED" = yes ] && echo signed || echo unsigned)
+          [ -z "$TOUCH_GPIO" ] || SUFFIX="touch$TOUCH_GPIO-$SUFFIX"
           mv pico_fido.uf2 "pico_fido_rp2350-one-${BASE_TAG:-untagged}-$SUFFIX.uf2"
           sha256sum *.uf2 > SHA256SUMS
           echo "base_tag=$BASE_TAG" >> "$GITHUB_OUTPUT"
@@ -93,7 +101,8 @@ jobs:
             out/SHA256SUMS
 
       - name: Release for the upstream base tag
-        if: github.event_name != 'pull_request' && steps.pkg.outputs.base_tag != ''
+        # Touch builds are unsafe on a stick without the sensor, so they stay out of releases.
+        if: github.event_name != 'pull_request' && inputs.touch_gpio == '' && steps.pkg.outputs.base_tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.pkg.outputs.base_tag }}

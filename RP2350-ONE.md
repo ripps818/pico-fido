@@ -79,6 +79,8 @@ script fails if a patch no longer applies, and `build-info.txt` records each pat
 `TOUCH_GPIO=29 ./build-rp2350-one.sh` also accepts an active-high sensor, such as a TTP223 module, as
 the button. BOOT keeps working. Not yet tested on hardware.
 
+- **Signed build on GitHub:** run the "RP2350-One build and release" workflow by hand with `touch_gpio` set
+  to the pin. The signed UF2 is attached to that run as an artifact and is never added to a release.
 - **Wiring:** VCC to **3V3** (not 5V: the output follows VCC), GND to GND, IO to the chosen GPIO.
   GPIO16 is taken by the LED.
 - **Mode:** the module must be momentary and active-high (the TTP223 default), not toggle.

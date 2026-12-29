@@ -60,6 +60,13 @@ static bool credential_rp_id_is_secure(const file_t *ef) {
 }
 
 static int credential_rp_id_encrypt(const uint8_t *rp_id_hash, const uint8_t *rp_id, size_t rp_id_len, uint8_t **out, size_t *out_len) {
+    uint8_t calculated_hash[RP_ID_HASH_LEN];
+    if (mbedtls_sha256(rp_id, rp_id_len, calculated_hash, 0) != 0 || mbedtls_ct_memcmp(calculated_hash, rp_id_hash, sizeof(calculated_hash)) != 0) {
+        mbedtls_platform_zeroize(calculated_hash, sizeof(calculated_hash));
+        return PICOKEYS_WRONG_DATA;
+    }
+    mbedtls_platform_zeroize(calculated_hash, sizeof(calculated_hash));
+
     uint8_t key[32] = {0};
     uint8_t iv[CRED_IV_LEN] = {0};
     int ret = credential_derive_chacha_key(key, (const uint8_t *) CRED_PROTO_RP_S);
@@ -109,35 +116,43 @@ int credential_rp_id_decrypt(const file_t *ef, uint8_t **rp_id, size_t *rp_id_le
         }
         memcpy(*rp_id, tail, tail_len);
         *rp_id_len = tail_len;
-        return 0;
+    }
+    else {
+        if (tail_len < RP_SECURE_OVERHEAD) {
+            return -1;
+        }
+        size_t plaintext_len = tail_len - RP_SECURE_OVERHEAD;
+        *rp_id = (uint8_t *) calloc(1, plaintext_len + 1);
+        if (*rp_id == NULL) {
+            return -1;
+        }
+
+        uint8_t key[32] = {0};
+        int ret = credential_derive_chacha_key(key, (const uint8_t *) CRED_PROTO_RP_S);
+        if (ret == 0) {
+            mbedtls_chachapoly_context chatx;
+            mbedtls_chachapoly_init(&chatx);
+            mbedtls_chachapoly_setkey(&chatx, key);
+            ret = mbedtls_chachapoly_auth_decrypt(&chatx, plaintext_len, tail + CRED_PROTO_LEN, record + RP_RECORD_COUNT_LEN, RP_ID_HASH_LEN, tail + CRED_PROTO_LEN + CRED_IV_LEN + plaintext_len, tail + CRED_PROTO_LEN + CRED_IV_LEN, *rp_id);
+            mbedtls_chachapoly_free(&chatx);
+        }
+        mbedtls_platform_zeroize(key, sizeof(key));
+        if (ret != 0) {
+            free(*rp_id);
+            *rp_id = NULL;
+            *rp_id_len = 0;
+            return ret;
+        }
+        *rp_id_len = plaintext_len;
     }
 
-    if (tail_len < RP_SECURE_OVERHEAD) {
-        return -1;
-    }
-    size_t plaintext_len = tail_len - RP_SECURE_OVERHEAD;
-    *rp_id = (uint8_t *) calloc(1, plaintext_len + 1);
-    if (*rp_id == NULL) {
-        return -1;
-    }
-
-    uint8_t key[32] = {0};
-    int ret = credential_derive_chacha_key(key, (const uint8_t *) CRED_PROTO_RP_S);
-    if (ret == 0) {
-        mbedtls_chachapoly_context chatx;
-        mbedtls_chachapoly_init(&chatx);
-        mbedtls_chachapoly_setkey(&chatx, key);
-        ret = mbedtls_chachapoly_auth_decrypt(&chatx, plaintext_len, tail + CRED_PROTO_LEN, record + RP_RECORD_COUNT_LEN, RP_ID_HASH_LEN, tail + CRED_PROTO_LEN + CRED_IV_LEN + plaintext_len, tail + CRED_PROTO_LEN + CRED_IV_LEN, *rp_id);
-        mbedtls_chachapoly_free(&chatx);
-    }
-    mbedtls_platform_zeroize(key, sizeof(key));
-    if (ret != 0) {
+    uint8_t rp_id_hash[RP_ID_HASH_LEN];
+    if (mbedtls_sha256(*rp_id, *rp_id_len, rp_id_hash, 0) != 0 || mbedtls_ct_memcmp(rp_id_hash, record + RP_RECORD_COUNT_LEN, RP_ID_HASH_LEN) != 0) {
         free(*rp_id);
         *rp_id = NULL;
         *rp_id_len = 0;
-        return ret;
+        return PICOKEYS_WRONG_DATA;
     }
-    *rp_id_len = plaintext_len;
     return 0;
 }
 
@@ -341,6 +356,9 @@ int credential_verify(uint8_t *cred_id, size_t cred_id_len, const uint8_t *rp_id
             *tag = cred_id + cred_id_len - CRED_TAG_LEN;
     cred_proto_t proto = CRED_PROTO_21;
     if (memcmp(cred_id, CRED_PROTO_22_S, CRED_PROTO_LEN) == 0 || memcmp(cred_id, CRED_PROTO_25_S, CRED_PROTO_LEN) == 0) { // New format
+        if (cred_id_len < CRED_SILENT_ENVELOPE_OVERHEAD) {
+            return -1;
+        }
         tag = cred_id + cred_id_len - CRED_SILENT_TAG_LEN - CRED_TAG_LEN;
         proto = CRED_PROTO_25;
     }
@@ -788,9 +806,16 @@ int credential_import(const credential_import_record_t *record) {
         resident_id_len = record->requested_id_len;
     }
     mbedtls_ecp_group_id curve = fido_curve_to_mbedtls((int)parsed.curve);
+    bool algorithm_valid = false;
+    if (fido_is_mldsa_alg((int)parsed.alg)) {
+        algorithm_valid = parsed.curve == 0;
+    }
+    else {
+        algorithm_valid = credential_algorithm_matches_curve(parsed.alg, parsed.curve) && curve != MBEDTLS_ECP_DP_NONE;
+    }
     uint8_t rp_id_hash[RP_ID_HASH_LEN] = {0};
     uint8_t credential_hash[RP_ID_HASH_LEN] = {0};
-    if (ret != PICOKEYS_OK || !parsed.rpId.present || !parsed.rpIdHash.present || parsed.rpIdHash.len != RP_ID_HASH_LEN || parsed.rpId.len != record->rp_id_len || mbedtls_ct_memcmp(parsed.rpId.data, record->rp_id, record->rp_id_len) != 0 || !credential_algorithm_matches_curve(parsed.alg, parsed.curve) || curve == MBEDTLS_ECP_DP_NONE || !resident_id || resident_id_len != CRED_RESIDENT_LEN || !credential_is_resident(resident_id, resident_id_len)) {
+    if (ret != PICOKEYS_OK || !parsed.rpId.present || !parsed.rpIdHash.present || parsed.rpIdHash.len != RP_ID_HASH_LEN || parsed.rpId.len != record->rp_id_len || mbedtls_ct_memcmp(parsed.rpId.data, record->rp_id, record->rp_id_len) != 0 || !algorithm_valid || !resident_id || resident_id_len != CRED_RESIDENT_LEN || !credential_is_resident(resident_id, resident_id_len)) {
         log_errstr("credential import: metadata validation failed parse_ret=%d rp_id=\"%.*s\" rp_id_present=%d rp_id_len=%zu expected_len=%zu algorithm=%d curve=%d", ret, parsed.rpId.present ? (int)(parsed.rpId.len > 32u ? 32u : parsed.rpId.len) : 0, parsed.rpId.present ? parsed.rpId.data : "", parsed.rpId.present, parsed.rpId.len, record->rp_id_len, parsed.alg, parsed.curve);
         credential_free(&parsed);
         return PICOKEYS_WRONG_DATA;
@@ -802,18 +827,40 @@ int credential_import(const credential_import_record_t *record) {
     }
     mbedtls_ecp_keypair key;
     mbedtls_ecp_keypair_init(&key);
-    ret = mbedtls_ecp_read_key(curve, &key, record->private_key, record->private_key_len);
-    if (ret == 0) {
-        ret = mbedtls_ecp_keypair_calc_public(&key, random_fill_iterator, NULL);
-    }
-    uint8_t public_key[192] = {0};
+#ifdef ENABLE_PQC
+    bool is_mldsa = fido_is_mldsa_alg((int)parsed.alg);
+    fido_mldsa_keypair_t mldsa_keypair = {0};
+    size_t public_key_capacity = is_mldsa ? fido_mldsa_public_key_size((int)parsed.alg) + 32u : 192u;
+#else
+    size_t public_key_capacity = 192u;
+#endif
+    uint8_t *public_key = (uint8_t *)calloc(1, public_key_capacity);
     CborEncoder encoder, cose;
     CborError error = CborNoError;
     size_t public_key_len = 0;
-    if (ret == 0) {
-        cbor_encoder_init(&encoder, public_key, sizeof(public_key), 0);
-        error = COSE_key(&key, (int)parsed.alg, &encoder, &cose);
-        public_key_len = cbor_encoder_get_buffer_size(&encoder, public_key);
+    if (!public_key) {
+        ret = PICOKEYS_ERR_NO_MEMORY;
+    }
+#ifdef ENABLE_PQC
+    else if (is_mldsa) {
+        ret = fido_mldsa_keypair((int)parsed.alg, record->private_key, record->private_key_len, &mldsa_keypair);
+        if (ret == 0) {
+            cbor_encoder_init(&encoder, public_key, public_key_capacity, 0);
+            error = COSE_mldsa_key((int)parsed.alg, mldsa_keypair.public_key, mldsa_keypair.public_key_len, &encoder, &cose);
+            public_key_len = cbor_encoder_get_buffer_size(&encoder, public_key);
+        }
+    }
+#endif
+    else {
+        ret = mbedtls_ecp_read_key(curve, &key, record->private_key, record->private_key_len);
+        if (ret == 0) {
+            ret = mbedtls_ecp_keypair_calc_public(&key, random_fill_iterator, NULL);
+        }
+        if (ret == 0) {
+            cbor_encoder_init(&encoder, public_key, public_key_capacity, 0);
+            error = COSE_key(&key, (int)parsed.alg, &encoder, &cose);
+            public_key_len = cbor_encoder_get_buffer_size(&encoder, public_key);
+        }
     }
     if (ret == 0 && error != CborNoError) {
         log_errstr("credential import: COSE encoding failed ret=%d cbor_error=%d", ret, error);
@@ -846,11 +893,17 @@ int credential_import(const credential_import_record_t *record) {
         dev_state_update(DEV_STATE_CRED_STATE);
         flash_commit();
     }
-    mbedtls_platform_zeroize(public_key, sizeof(public_key));
+    if (public_key) {
+        mbedtls_platform_zeroize(public_key, public_key_capacity);
+        free(public_key);
+    }
     mbedtls_platform_zeroize(client_id, sizeof(client_id));
     mbedtls_platform_zeroize(rp_id_hash, sizeof(rp_id_hash));
     mbedtls_platform_zeroize(credential_hash, sizeof(credential_hash));
     mbedtls_ecp_keypair_free(&key);
+#ifdef ENABLE_PQC
+    fido_mldsa_keypair_free(&mldsa_keypair);
+#endif
     credential_free(&parsed);
     return ret == 0 ? PICOKEYS_OK : ret;
 }
@@ -1137,6 +1190,7 @@ int credential_load_resident(const file_t *ef, const uint8_t *rp_id_hash, Creden
             }
         }
         if (ret == 0) {
+            CBOR_FREE_BYTE_STRING(cred->residentId);
             cred->require_button = require_button;
             cred->residentId.present = true;
             cred->residentId.len = CRED_RESIDENT_LEN;

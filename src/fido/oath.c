@@ -1018,7 +1018,6 @@ static int cmd_validate(void) {
     }
     file_t *ef = file_search(EF_OATH_CODE);
     if (file_has_data(ef) == false) {
-        validated = true;
         return SW_DATA_INVALID();
     }
     uint8_t *plain_key = NULL;
@@ -1154,7 +1153,7 @@ static int cmd_calculate(void) {
     key.len = plain_key_len;
 
     if ((key.data[0] & OATH_TYPE_MASK) == OATH_TYPE_HOTP) {
-        if (tlv_find_tag(&ctxe, TAG_IMF, &chal) == false) {
+        if (tlv_find_tag(&ctxe, TAG_IMF, &chal) == false || chal.len != sizeof(uint64_t)) {
             mbedtls_platform_zeroize(plain_key, plain_key_len);
             free(plain_key);
             oath_credential_close(&credential);
@@ -1614,7 +1613,7 @@ static int cmd_rename(void) {
     if (name.len == new_name.len && memcmp(name.data, new_name.data, name.len) == 0) {
         return SW_WRONG_DATA();
     }
-    if (new_name.len > UINT8_MAX) {
+    if (new_name.len > 0x7f) {
         return SW_WRONG_DATA();
     }
     uint16_t fid = 0;

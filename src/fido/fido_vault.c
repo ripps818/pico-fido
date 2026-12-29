@@ -79,7 +79,7 @@ static int vault_pin_auth(uint8_t protocol, const CborByteString *auth, const ui
     if (raw_params_len) {
         memcpy(payload + 34, raw_params, raw_params_len);
     }
-    int ret = verify(protocol, paut.data, payload, (uint16_t)(34u + raw_params_len), auth->data);
+    int ret = verify_paut(protocol, payload, (uint16_t)(34u + raw_params_len), auth->data, auth->len);
     free(payload);
     if (ret != 0 || !(paut.permissions & CTAP_PERMISSION_ACFG)) {
         log_errstr("vault auth: verification or permission check failed ret=%d permissions=0x%02x required=0x%02x", ret, paut.permissions, CTAP_PERMISSION_ACFG);
@@ -179,8 +179,10 @@ int vault_export_blob(const uint8_t *requested_id, size_t requested_id_len, uint
         return PICOKEYS_ERR_FILE_NOT_FOUND;
     }
     const uint8_t *key_seed = credential.id.data;
+    size_t key_seed_len = credential.id.len;
     if (credential.residentId.present && credential_resident_id_uses_stable_keys(credential.residentId.data, credential.residentId.len)) {
         key_seed = credential.residentId.data;
+        key_seed_len = credential.residentId.len;
     }
     mbedtls_ecp_keypair credential_key;
     mbedtls_ecp_keypair_init(&credential_key);
@@ -197,6 +199,18 @@ int vault_export_blob(const uint8_t *requested_id, size_t requested_id_len, uint
             log_errstr("vault export: stored private key too long len=%zu max=%zu", private_len, sizeof(private_key));
         }
     }
+#ifdef ENABLE_PQC
+    else if (fido_is_mldsa_alg((int)credential.alg)) {
+        private_len = key_seed_len;
+        if (private_len <= sizeof(private_key)) {
+            memcpy(private_key, key_seed, private_len);
+        }
+        else {
+            ret = PICOKEYS_WRONG_LENGTH;
+            log_errstr("vault export: ML-DSA key seed too long len=%zu max=%zu", private_len, sizeof(private_key));
+        }
+    }
+#endif
     else {
         ret = fido_load_key((int)credential.curve, key_seed, &credential_key);
         if (ret != 0) {

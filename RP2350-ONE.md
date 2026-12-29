@@ -77,7 +77,7 @@ script fails if a patch no longer applies, and `build-info.txt` records each pat
 ## External touch sensor (`TOUCH_GPIO`)
 
 `TOUCH_GPIO=29 ./build-rp2350-one.sh` also accepts an active-high sensor, such as a TTP223 module, as
-the button. BOOT keeps working. Not yet tested on hardware.
+the button. BOOT keeps working. Tested on an RP2350-One with a TTP223-style module on GPIO29.
 
 - **Signed build on GitHub:** run the "RP2350-One build and release" workflow by hand with `touch_gpio` set
   to the pin. The signed UF2 is attached to that run as an artifact and is never added to a release.
